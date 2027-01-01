@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AudioLines, KeyRound, Lock, Mail, ShieldCheck } from 'lucide-react';
+import { AudioLines, Eye, EyeOff, KeyRound, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { ALLOWED_EMAIL, isAllowedEmail, supabase } from '../lib/supabase';
 
 interface AuthGateProps {
@@ -19,6 +19,7 @@ export function AuthGate({
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState(ALLOWED_EMAIL);
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -320,17 +321,26 @@ export function AuthGate({
               <label htmlFor="auth-password" className="setting-label" style={{ display: 'block', marginBottom: 6 }}>
                 {isSignUp ? 'Choose a Password (min 8 characters)' : 'Password'}
               </label>
-              <input
-                id="auth-password"
-                type="password"
-                className="text-input"
-                style={{ width: '100%' }}
-                placeholder={isSignUp ? 'Create your SpeakFlow password' : 'Enter your password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete={isSignUp ? 'new-password' : 'current-password'}
-                required
-              />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className="text-input"
+                  placeholder={isSignUp ? 'Create your SpeakFlow password' : 'Enter your password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                  required
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
             </div>
 
             <button

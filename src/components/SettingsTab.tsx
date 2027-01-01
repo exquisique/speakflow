@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Lock,
   LogOut,
   Moon,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
 import { getEnglishVoices, speakText } from '../lib/audio';
 import { testApiKey } from '../lib/gemini';
 import { createBackupPayload } from '../lib/storage';
+import { supabase } from '../lib/supabase';
 import type { AccentPreference, AppSettings, FreeGeminiModel, SpeechSpeed } from '../types';
 
 interface SettingsTabProps {
@@ -54,6 +56,11 @@ export function SettingsTab({
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [backupNotice, setBackupNotice] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+  const [showPwForm, setShowPwForm] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwNotice, setPwNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -63,6 +70,25 @@ export function SettingsTab({
       window.speechSynthesis.onvoiceschanged = refresh;
     }
   }, []);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      setPwNotice({ ok: false, message: 'Password must be at least 8 characters.' });
+      return;
+    }
+    setPwBusy(true);
+    setPwNotice(null);
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setPwBusy(false);
+    if (error) {
+      setPwNotice({ ok: false, message: error.message });
+    } else {
+      setNewPassword('');
+      setShowPwForm(false);
+      setPwNotice({ ok: true, message: 'Password updated! Use your new password next time.' });
+    }
+  };
 
   const handleSaveAndTest = async () => {
     const cleaned = keyDraft.trim();
@@ -155,6 +181,12 @@ export function SettingsTab({
             </div>
           )}
 
+          {pwNotice && (
+            <div className={pwNotice.ok ? 'success-banner' : 'error-banner'} role="status">
+              {pwNotice.message}
+            </div>
+          )}
+
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               id="btn-sync-now"
@@ -167,6 +199,18 @@ export function SettingsTab({
               Sync Now
             </button>
             <button
+              id="btn-toggle-change-pw"
+              type="button"
+              className="pill-btn secondary"
+              onClick={() => {
+                setShowPwForm((s) => !s);
+                setPwNotice(null);
+              }}
+            >
+              <Lock size={14} />
+              {showPwForm ? 'Cancel' : 'Change Password'}
+            </button>
+            <button
               id="btn-sign-out"
               type="button"
               className="pill-btn danger"
@@ -176,6 +220,43 @@ export function SettingsTab({
               Sign Out
             </button>
           </div>
+
+          {showPwForm && (
+            <form
+              onSubmit={handleChangePassword}
+              style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}
+            >
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  id="input-change-password"
+                  type={showNewPw ? 'text' : 'password'}
+                  className="text-input"
+                  placeholder="New password (min 8 chars)"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setShowNewPw((s) => !s)}
+                  aria-label={showNewPw ? 'Hide password' : 'Show password'}
+                >
+                  {showNewPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+              <div>
+                <button
+                  id="btn-save-changed-pw"
+                  type="submit"
+                  className="pill-btn primary"
+                  disabled={pwBusy}
+                >
+                  {pwBusy ? 'Updating…' : 'Save New Password'}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
 
