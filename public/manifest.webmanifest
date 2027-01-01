@@ -1,0 +1,10 @@
+{
+  "name": "SpeakFlow — Everyday English Fluency",
+  "short_name": "SpeakFlow",
+  "description": "Practice everyday English conversations with voice, text, and gentle fluency coaching.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F9F8F5",
+  "theme_color": "#4353D8",
+  "orientation": "portrait"
+}
