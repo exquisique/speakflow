@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import {
   AudioLines,
   BookMarked,
   Clock,
+  Cloud,
   MessageCircle,
   Moon,
   Settings,
   Sun,
 } from 'lucide-react';
+import { AuthGate } from './components/AuthGate';
 import { ConversationView } from './components/ConversationView';
 import { HistoryTab } from './components/HistoryTab';
 import { PhrasebookTab } from './components/PhrasebookTab';
@@ -26,6 +29,18 @@ import {
   saveSessions,
   saveSettings,
 } from './lib/storage';
+import {
+  ALLOWED_EMAIL,
+  clearCloudData,
+  deletePhraseCloud,
+  deleteSessionCloud,
+  fetchCloudState,
+  isAllowedEmail,
+  supabase,
+  upsertPhraseCloud,
+  upsertSessionCloud,
+  upsertSettingsCloud,
+} from './lib/supabase';
 import type {
   AppSettings,
   CoachingTip,
@@ -37,6 +52,12 @@ import type {
 } from './types';
 
 export default function App() {
+  const [authLoading, setAuthLoading] = useState(true);
+  const [user, setUser] = useState<User | null>(null);
+  const [blockedNotice, setBlockedNotice] = useState('');
+  const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'error'>('synced');
+  const [syncError, setSyncError] = useState('');
+
   const [tab, setTab] = useState<TabId>('practice');
   const [apiKey, setApiKey] = useState<string>(() => loadApiKey());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -57,12 +78,108 @@ export default function App() {
     }
   }, [settings.theme]);
 
+  const syncFromCloud = useCallback(async (userId: string) => {
+    setSyncStatus('syncing');
+    setSyncError('');
+    try {
+      const cloud = await fetchCloudState(userId);
+      const localSessions = loadSessions();
+      const localPhrases = loadPhrases();
+      const localSettings = loadSettings();
+
+      // If cloud is brand-new and user has local data on this device, migrate it up once
+      if (cloud.sessions.length === 0 && localSessions.length > 0) {
+        await Promise.all(localSessions.map((s) => upsertSessionCloud(userId, s)));
+        setSessions(localSessions);
+      } else {
+        setSessions(cloud.sessions);
+        saveSessions(cloud.sessions);
+      }
+
+      if (cloud.phrases.length === 0 && localPhrases.length > 0) {
+        await Promise.all(localPhrases.map((p) => upsertPhraseCloud(userId, p)));
+        setPhrases(localPhrases);
+      } else {
+        setPhrases(cloud.phrases);
+        savePhrases(cloud.phrases);
+      }
+
+      if (cloud.settings) {
+        setSettings(cloud.settings);
+        saveSettings(cloud.settings);
+      } else {
+        await upsertSettingsCloud(userId, localSettings);
+      }
+
+      setSyncStatus('synced');
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err instanceof Error ? err.message : 'Could not sync with cloud.');
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const handleSessionUser = async (nextUser: User | null) => {
+      if (!active) return;
+      if (nextUser && !isAllowedEmail(nextUser.email)) {
+        await supabase.auth.signOut();
+        if (!active) return;
+        setUser(null);
+        setBlockedNotice(
+          `Access denied. This private SpeakFlow space is locked to ${ALLOWED_EMAIL}.`,
+        );
+        setAuthLoading(false);
+        return;
+      }
+
+      setBlockedNotice('');
+      setUser(nextUser);
+      setAuthLoading(false);
+
+      if (nextUser) {
+        void syncFromCloud(nextUser.id);
+      }
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      void handleSessionUser(data.session?.user ?? null);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      void handleSessionUser(session?.user ?? null);
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [syncFromCloud]);
+
+  const runCloudWrite = (task: () => Promise<void>) => {
+    if (!user) return;
+    setSyncStatus('syncing');
+    task()
+      .then(() => {
+        setSyncStatus('synced');
+        setSyncError('');
+      })
+      .catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err instanceof Error ? err.message : 'Cloud sync failed.');
+      });
+  };
+
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
   const updateSettings = (partial: Partial<AppSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...partial };
       saveSettings(next);
+      if (user) {
+        runCloudWrite(() => upsertSettingsCloud(user.id, next));
+      }
       return next;
     });
   };
@@ -97,6 +214,9 @@ export default function App() {
       saveSessions(next);
       return next;
     });
+    if (user) {
+      runCloudWrite(() => upsertSessionCloud(user.id, newSession));
+    }
     setActiveSessionId(newSession.id);
   };
 
@@ -106,6 +226,9 @@ export default function App() {
       saveSessions(next);
       return next;
     });
+    if (user) {
+      runCloudWrite(() => upsertSessionCloud(user.id, updated));
+    }
   };
 
   const deleteSession = (id: string) => {
@@ -114,6 +237,9 @@ export default function App() {
       saveSessions(next);
       return next;
     });
+    if (user) {
+      runCloudWrite(() => deleteSessionCloud(user.id, id));
+    }
     if (activeSessionId === id) setActiveSessionId(null);
   };
 
@@ -142,14 +268,28 @@ export default function App() {
       savePhrases(next);
       return next;
     });
+    if (user) {
+      runCloudWrite(() => upsertPhraseCloud(user.id, item));
+    }
   };
 
   const handleToggleMastered = (id: string) => {
+    let updatedItem: PhraseItem | null = null;
     setPhrases((prev) => {
-      const next = prev.map((p) => (p.id === id ? { ...p, mastered: !p.mastered } : p));
+      const next = prev.map((p) => {
+        if (p.id === id) {
+          updatedItem = { ...p, mastered: !p.mastered };
+          return updatedItem;
+        }
+        return p;
+      });
       savePhrases(next);
       return next;
     });
+    if (user && updatedItem) {
+      const itemToSync = updatedItem;
+      runCloudWrite(() => upsertPhraseCloud(user.id, itemToSync));
+    }
   };
 
   const handleDeletePhrase = (id: string) => {
@@ -158,6 +298,9 @@ export default function App() {
       savePhrases(next);
       return next;
     });
+    if (user) {
+      runCloudWrite(() => deletePhraseCloud(user.id, id));
+    }
   };
 
   const handleImportBackup = (json: string) => {
@@ -165,6 +308,13 @@ export default function App() {
     setSettings(restored.settings);
     setSessions(restored.sessions);
     setPhrases(restored.phrases);
+    if (user) {
+      runCloudWrite(async () => {
+        await upsertSettingsCloud(user.id, restored.settings);
+        await Promise.all(restored.sessions.map((s) => upsertSessionCloud(user.id, s)));
+        await Promise.all(restored.phrases.map((p) => upsertPhraseCloud(user.id, p)));
+      });
+    }
   };
 
   const handleClearData = () => {
@@ -172,6 +322,15 @@ export default function App() {
     setSessions([]);
     setPhrases([]);
     setActiveSessionId(null);
+    if (user) {
+      runCloudWrite(() => clearCloudData(user.id));
+    }
+  };
+
+  const handleSignOut = async () => {
+    setActiveSessionId(null);
+    setScorecardView(null);
+    await supabase.auth.signOut();
   };
 
   const unmasteredCount = phrases.filter((p) => !p.mastered).length;
@@ -179,7 +338,18 @@ export default function App() {
   return (
     <div className="app-outer">
       <div className="app-shell">
-        {activeSession ? (
+        {authLoading ? (
+          <div className="auth-stage">
+            <div className="empty-state">
+              <div className="brand-badge" style={{ width: 44, height: 44, borderRadius: 14 }}>
+                <AudioLines size={22} />
+              </div>
+              <p style={{ margin: 0, fontWeight: 600 }}>Checking your account…</p>
+            </div>
+          </div>
+        ) : !user ? (
+          <AuthGate blockedNotice={blockedNotice} />
+        ) : activeSession ? (
           <ConversationView
             session={activeSession}
             settings={settings}
@@ -203,6 +373,18 @@ export default function App() {
                 <span className="brand-title">SpeakFlow</span>
               </div>
               <div className="header-actions">
+                <span
+                  className="chip-btn"
+                  title={`Synced to ${user.email ?? ALLOWED_EMAIL}`}
+                  style={{
+                    color: syncStatus === 'error' ? 'var(--danger)' : 'var(--accent)',
+                    borderColor: 'transparent',
+                    background: syncStatus === 'error' ? 'var(--danger-soft)' : 'var(--accent-soft)',
+                  }}
+                >
+                  <Cloud size={13} />
+                  {syncStatus === 'syncing' ? 'Syncing' : syncStatus === 'error' ? 'Offline' : 'Synced'}
+                </span>
                 <button
                   id="btn-header-theme"
                   type="button"
@@ -248,12 +430,17 @@ export default function App() {
 
             {tab === 'settings' && (
               <SettingsTab
+                accountEmail={user.email ?? ALLOWED_EMAIL}
+                syncStatus={syncStatus}
+                syncError={syncError}
                 apiKey={apiKey}
                 settings={settings}
                 onSaveApiKey={handleSaveApiKey}
                 onUpdateSettings={updateSettings}
                 onImportBackup={handleImportBackup}
                 onClearData={handleClearData}
+                onSyncNow={() => void syncFromCloud(user.id)}
+                onSignOut={() => void handleSignOut()}
               />
             )}
 

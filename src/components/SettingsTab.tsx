@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Cloud,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
+  LogOut,
   Moon,
+  RefreshCw,
   Sun,
   Trash2,
   Upload,
@@ -18,21 +21,31 @@ import { createBackupPayload } from '../lib/storage';
 import type { AccentPreference, AppSettings, FreeGeminiModel, SpeechSpeed } from '../types';
 
 interface SettingsTabProps {
+  accountEmail: string;
+  syncStatus: 'synced' | 'syncing' | 'error';
+  syncError: string;
   apiKey: string;
   settings: AppSettings;
   onSaveApiKey: (key: string) => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => void;
   onImportBackup: (json: string) => void;
   onClearData: () => void;
+  onSyncNow: () => void;
+  onSignOut: () => void;
 }
 
 export function SettingsTab({
+  accountEmail,
+  syncStatus,
+  syncError,
   apiKey,
   settings,
   onSaveApiKey,
   onUpdateSettings,
   onImportBackup,
   onClearData,
+  onSyncNow,
+  onSignOut,
 }: SettingsTabProps) {
   const [keyDraft, setKeyDraft] = useState(apiKey);
   const [showKey, setShowKey] = useState(false);
@@ -83,7 +96,7 @@ export function SettingsTab({
     try {
       const text = await file.text();
       onImportBackup(text);
-      setBackupNotice('Backup restored! Your sessions and phrasebook are updated.');
+      setBackupNotice('Backup restored and synced to your account.');
     } catch (err) {
       setBackupNotice(err instanceof Error ? err.message : 'Could not import backup.');
     } finally {
@@ -104,8 +117,66 @@ export function SettingsTab({
       <div style={{ marginBottom: 16 }}>
         <h1 style={{ margin: 0, fontSize: '1.35rem', letterSpacing: '-0.02em' }}>Settings</h1>
         <p className="setting-desc">
-          Stored privately on this browser—no subscriptions or billing required.
+          History and phrasebook sync privately to your account across devices.
         </p>
+      </div>
+
+      {/* Private Account & Cloud Sync */}
+      <div className="settings-group">
+        <span className="section-title">Account &amp; Cloud Sync</span>
+        <div className="settings-card">
+          <div className="setting-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <Cloud size={17} color="var(--accent)" style={{ flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <p
+                  className="setting-label"
+                  style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {accountEmail}
+                </p>
+                <p className="setting-desc">
+                  {syncStatus === 'syncing'
+                    ? 'Syncing with your account…'
+                    : syncStatus === 'error'
+                      ? 'Sync paused — saved locally'
+                      : 'All history & phrases synced'}
+                </p>
+              </div>
+            </div>
+            <span className="score-pill">
+              {syncStatus === 'syncing' ? 'Syncing' : syncStatus === 'error' ? 'Offline' : 'Synced'}
+            </span>
+          </div>
+
+          {syncError && (
+            <div className="error-banner" role="alert">
+              <span>{syncError}</span>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              id="btn-sync-now"
+              type="button"
+              className="pill-btn secondary"
+              disabled={syncStatus === 'syncing'}
+              onClick={onSyncNow}
+            >
+              <RefreshCw size={14} />
+              Sync Now
+            </button>
+            <button
+              id="btn-sign-out"
+              type="button"
+              className="pill-btn danger"
+              onClick={onSignOut}
+            >
+              <LogOut size={14} />
+              Sign Out
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Free Gemini API Key */}
