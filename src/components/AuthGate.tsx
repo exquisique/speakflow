@@ -4,15 +4,22 @@ import { ALLOWED_EMAIL, isAllowedEmail, supabase } from '../lib/supabase';
 
 interface AuthGateProps {
   blockedNotice?: string;
+  recoveryMode?: boolean;
+  onRecoveryComplete?: () => void;
 }
 
 type AuthTab = 'password' | 'otp';
 
-export function AuthGate({ blockedNotice }: AuthGateProps) {
+export function AuthGate({
+  blockedNotice,
+  recoveryMode = false,
+  onRecoveryComplete,
+}: AuthGateProps) {
   const [authTab, setAuthTab] = useState<AuthTab>('password');
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState(ALLOWED_EMAIL);
   const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -70,12 +77,55 @@ export function AuthGate({ blockedNotice }: AuthGateProps) {
         if (error) {
           if (/invalid login credentials/i.test(error.message)) {
             setErrorMsg(
-              'Incorrect password, or account not created yet. If this is your first time, tap "First time? Set password" below.',
+              'Incorrect password. Try again or tap "Forgot password?" below to reset it via email.',
             );
           } else {
             setErrorMsg(error.message);
           }
         }
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setErrorMsg('');
+    setInfoMsg('');
+    const cleanEmail = validateAllowedEmail();
+    if (!cleanEmail) return;
+
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo,
+      });
+      if (error) {
+        setErrorMsg(error.message);
+      } else {
+        setInfoMsg(
+          `Password reset link sent to ${cleanEmail}. Tap it in Gmail to choose a new password.`,
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSetNewPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    if (newPassword.length < 8) {
+      setErrorMsg('Please choose a new password with at least 8 characters.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        setErrorMsg(error.message);
+      } else {
+        onRecoveryComplete?.();
       }
     } finally {
       setBusy(false);
@@ -135,6 +185,57 @@ export function AuthGate({ blockedNotice }: AuthGateProps) {
       setBusy(false);
     }
   };
+
+  if (recoveryMode) {
+    return (
+      <div className="auth-stage">
+        <div className="auth-card">
+          <div className="auth-header">
+            <div className="brand-badge" style={{ width: 44, height: 44, borderRadius: 14 }}>
+              <AudioLines size={22} />
+            </div>
+            <h1 className="auth-title">Set New Password</h1>
+            <p className="auth-sub">Choose a new password for {ALLOWED_EMAIL}.</p>
+          </div>
+
+          {errorMsg && (
+            <div className="error-banner" role="alert">
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          <form className="auth-form" onSubmit={handleSetNewPassword}>
+            <div>
+              <label htmlFor="auth-new-password" className="setting-label" style={{ display: 'block', marginBottom: 6 }}>
+                New Password (min 8 characters)
+              </label>
+              <input
+                id="auth-new-password"
+                type="password"
+                className="text-input"
+                style={{ width: '100%' }}
+                placeholder="Enter a new password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                autoComplete="new-password"
+                required
+              />
+            </div>
+            <button
+              id="btn-save-new-password"
+              type="submit"
+              className="pill-btn primary"
+              style={{ width: '100%', padding: '12px 16px' }}
+              disabled={busy}
+            >
+              <Lock size={15} />
+              {busy ? 'Saving…' : 'Save New Password'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="auth-stage">
@@ -246,6 +347,18 @@ export function AuthGate({ blockedNotice }: AuthGateProps) {
                   ? 'Create Private Account'
                   : 'Sign In'}
             </button>
+
+            {!isSignUp && (
+              <button
+                id="btn-forgot-password"
+                type="button"
+                className="auth-link-btn"
+                disabled={busy}
+                onClick={handleForgotPassword}
+              >
+                Forgot password? Reset via email
+              </button>
+            )}
 
             <button
               id="btn-toggle-signup"

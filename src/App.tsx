@@ -54,6 +54,7 @@ import type {
 export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [user, setUser] = useState<User | null>(null);
+  const [recoveryMode, setRecoveryMode] = useState(false);
   const [blockedNotice, setBlockedNotice] = useState('');
   const [syncStatus, setSyncStatus] = useState<'synced' | 'syncing' | 'error'>('synced');
   const [syncError, setSyncError] = useState('');
@@ -147,7 +148,10 @@ export default function App() {
       void handleSessionUser(data.session?.user ?? null);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryMode(true);
+      }
       void handleSessionUser(session?.user ?? null);
     });
 
@@ -347,6 +351,11 @@ export default function App() {
               <p style={{ margin: 0, fontWeight: 600 }}>Checking your account…</p>
             </div>
           </div>
+        ) : recoveryMode ? (
+          <AuthGate
+            recoveryMode
+            onRecoveryComplete={() => setRecoveryMode(false)}
+          />
         ) : !user ? (
           <AuthGate blockedNotice={blockedNotice} />
         ) : activeSession ? (
